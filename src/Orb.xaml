@@ -16,6 +16,27 @@
     </Style>
   </Window.Resources>
   <Grid>
+    <Border x:Name="Island" Visibility="Collapsed" Background="#242529" BorderBrush="#35FFFFFF"
+        BorderThickness="0.7" CornerRadius="24" Cursor="Hand" AutomationProperties.Name="伙伴额度">
+      <Grid>
+        <Viewbox x:Name="Meters" MaxWidth="108" StretchDirection="DownOnly" HorizontalAlignment="Center" VerticalAlignment="Center">
+          <StackPanel Orientation="Horizontal">
+            <Grid Width="15" Height="15">
+              <Ellipse Stroke="#50535C" StrokeThickness="2.2"/>
+              <Path x:Name="ShortArc" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+            </Grid>
+            <TextBlock x:Name="ShortValue" Foreground="#FAFAFC" FontWeight="SemiBold" FontSize="12" Margin="5,0,0,0"/>
+            <Border x:Name="Divider" Width="1" Height="13" Background="#50FFFFFF" Margin="8,0"/>
+            <Grid x:Name="LongRing" Width="15" Height="15">
+              <Ellipse Stroke="#50535C" StrokeThickness="2.2"/>
+              <Path x:Name="LongArc" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+            </Grid>
+            <TextBlock x:Name="LongValue" Foreground="#FAFAFC" FontWeight="SemiBold" FontSize="12" Margin="5,0,0,0"/>
+          </StackPanel>
+        </Viewbox>
+        <StackPanel x:Name="Details" VerticalAlignment="Center" Margin="13,0" Visibility="Collapsed"/>
+      </Grid>
+    </Border>
     <Grid x:Name="Ball" Width="66" Height="66" Cursor="Hand" AutomationProperties.Name="Codex 剩余额度">
       <Ellipse Fill="{DynamicResource Surface}" Stroke="{DynamicResource Line}" StrokeThickness="0.8">
         <Ellipse.Effect><DropShadowEffect BlurRadius="10" ShadowDepth="2" Color="#121A2B" Opacity="0.24"/></Ellipse.Effect>
@@ -26,7 +47,9 @@
         <Path x:Name="Outer" StrokeThickness="3.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
         <Path x:Name="Inner" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
       </Canvas>
-      <TextBlock x:Name="Number" FontSize="14" FontWeight="SemiBold" HorizontalAlignment="Center" Text="—" TextOptions.TextFormattingMode="Ideal"/>
+      <Viewbox MaxWidth="33" StretchDirection="DownOnly" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <TextBlock x:Name="Number" FontSize="14" FontWeight="SemiBold" Text="—" TextOptions.TextFormattingMode="Ideal"/>
+      </Viewbox>
     </Grid>
     <Popup x:Name="Flyout" Placement="Left" PlacementTarget="{Binding ElementName=Ball}" StaysOpen="True" AllowsTransparency="True" PopupAnimation="Fade">
       <Grid x:Name="HitArea" Background="Transparent">

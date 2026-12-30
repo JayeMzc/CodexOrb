@@ -14,13 +14,15 @@ function Invoke-OrbCompiler {
 Push-Location -LiteralPath $PSScriptRoot
 try {
     $null = [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot 'dist'))
-    $wpf = 'PresentationCore','PresentationFramework','WindowsBase' |
+    $wpf = 'PresentationCore','PresentationFramework','WindowsBase','UIAutomationClient','UIAutomationTypes' |
         ForEach-Object { "/r:$framework\WPF\$_.dll" }
-    Invoke-OrbCompiler /target:winexe /out:dist\CodexOrb.exe /win32icon:docs\orb.ico '/resource:src\Orb.xaml,Orb.xaml' @wpf /r:System.Xaml.dll /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll src\Version.cs src\Usage.cs src\Orb.cs
+    $display = @('/r:System.Xaml.dll','/r:System.Web.Extensions.dll','/r:System.Windows.Forms.dll','/r:System.Drawing.dll',
+        'src\Version.cs','src\Usage.cs','src\OrbLink.cs','src\Pet.cs','src\Orb.cs','/resource:src\Orb.xaml,Orb.xaml')
+    Invoke-OrbCompiler /target:winexe /main:Orb /out:dist\CodexOrb.exe /win32icon:docs\orb.ico @wpf @display
     Invoke-OrbCompiler /target:winexe /out:dist\OrbLink.exe /win32icon:docs\orb.ico src\Version.cs src\OrbLink.cs
 
     if ($Test -or $Package) {
-        Invoke-OrbCompiler /target:exe /main:Tests /out:dist\Tests.exe /r:System.Web.Extensions.dll src\Usage.cs src\OrbLink.cs tests\Tests.cs
+        Invoke-OrbCompiler /target:exe /main:Tests /out:dist\Tests.exe @wpf @display tests\Tests.cs
         & "$PSScriptRoot\dist\Tests.exe"
         if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
     }

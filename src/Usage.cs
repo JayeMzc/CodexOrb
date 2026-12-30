@@ -9,8 +9,13 @@ sealed class Limit
 {
     public int Minutes, Left;
     public DateTime Reset;
+    public DateTime Recorded;
     public bool Current { get { return Reset > DateTime.Now; } }
-    public string Value { get { return Current ? Left + "%" : "—"; } }
+    // Never overwrite the measured percentage or advance a reset time locally.
+    public bool Estimated { get { return !Current && Reset>Recorded && (Minutes==300 || Minutes==10080); } }
+    public int DisplayLeft { get { return Current ? Left : Estimated ? 100 : 0; } }
+    public string Value { get { return Current ? Left + "%" : Estimated ? "≈100%" : "—"; } }
+    public const string EstimateNote="预计已重置，等待同步";
     public string Title {
         get {
             if (Minutes == 10080) return "每周";
@@ -21,6 +26,7 @@ sealed class Limit
     }
     public string Next {
         get {
+            if (Estimated) return EstimateNote;
             if (!Current) return "已到重置时间，等待新记录";
             int days = (Reset.Date - DateTime.Today).Days;
             string day = days == 0 ? "今天" : days == 1 ? "明天" : Reset.ToString("M 月 d 日");
@@ -40,13 +46,13 @@ sealed class Usage
         object value;
         return fields != null && fields.TryGetValue(key,out value) ? value : null;
     }
-    static Limit Window(object row) {
+    static Limit Window(object row,DateTime recorded) {
         if (Field(row,"used_percent")==null || Field(row,"resets_at")==null) return null;
         double used=Convert.ToDouble(Field(row,"used_percent"));
         int mins=Convert.ToInt32(Field(row,"window_minutes"));
         if (mins<=0 || used<0 || Double.IsNaN(used) || Double.IsInfinity(used)) return null;
         return new Limit {Minutes=mins, Left=(int)Math.Round(Math.Max(0,100-used),MidpointRounding.AwayFromZero),
-            Reset=Epoch.AddSeconds(Convert.ToInt64(Field(row,"resets_at"))).ToLocalTime()};
+            Reset=Epoch.AddSeconds(Convert.ToInt64(Field(row,"resets_at"))).ToLocalTime(),Recorded=recorded};
     }
     public static Usage Parse(string line) {
         object item=Json.DeserializeObject(line);
@@ -56,7 +62,7 @@ sealed class Usage
         if (!String.IsNullOrEmpty(id) && id!="codex") return null;
         DateTimeOffset time;
         if (!DateTimeOffset.TryParse(Field(item,"timestamp") as string,out time)) return null;
-        Limit a=Window(Field(rate,"primary")), b=Window(Field(rate,"secondary"));
+        Limit a=Window(Field(rate,"primary"),time.LocalDateTime), b=Window(Field(rate,"secondary"),time.LocalDateTime);
         if (a==null && b==null) return null;
         if (a==null || (b!=null && a.Minutes>b.Minutes)) { var temp=a;a=b;b=temp; }
         return new Usage {Stamp=time.LocalDateTime,First=a,Second=b};

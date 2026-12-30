@@ -16,7 +16,7 @@ using Screen=System.Windows.Forms.Screen;
 using Shape=System.Windows.Shapes.Path;
 using Path=System.IO.Path;
 
-sealed class Orb
+sealed partial class Orb
 {
     static readonly string Dir=AppDomain.CurrentDomain.BaseDirectory;
     static readonly string Settings=Path.Combine(Dir,"position.txt");
@@ -25,6 +25,18 @@ sealed class Orb
     readonly Window win;
     readonly Popup fly;
     readonly Grid ball,hit;
+    readonly Border island;
+    readonly ContextMenu menu=new ContextMenu();
+    readonly MenuItem follow=new MenuItem {Header="跟随桌面伙伴",IsCheckable=true,IsChecked=true};
+    readonly DispatcherTimer watch=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(40)};
+    readonly Stopwatch clock=Stopwatch.StartNew();
+    Pet pet;
+    Pet.View view=Pet.View.Ball;
+    Rect lastBounds=Rect.Empty;
+    bool scanning, scanFailed, dragging;
+    long nextScan, lastSeen, entered=-1, departed=-1;
+    Point savedPosition;
+    IntPtr handle;
     bool pinned, down, busy;
     Point origin;
     Usage data;
@@ -48,9 +60,11 @@ sealed class Orb
         using(var x=Assembly.GetExecutingAssembly().GetManifestResourceStream("Orb.xaml"))
             win=(Window)XamlReader.Load(x);
         fly=Get<Popup>("Flyout"); ball=Get<Grid>("Ball"); hit=Get<Grid>("HitArea");
+        island=Get<Border>("Island");
         fly.PlacementTarget=ball;
         win.SourceInitialized+=delegate{
             dpi=PresentationSource.FromVisual(win).CompositionTarget.TransformToDevice.M11;
+            handle=new System.Windows.Interop.WindowInteropHelper(win).Handle;
             Restore();
         };
         hover.Tick+=delegate{hover.Stop();if(ball.IsMouseOver && !down) Open();};
@@ -75,8 +89,11 @@ sealed class Orb
         };
         ball.LostMouseCapture+=delegate{down=false;};
         Get<Border>("Refresh").MouseLeftButtonUp+=delegate{Refresh();};
-        win.KeyDown+=delegate(object sender,KeyEventArgs e){if(e.Key==Key.Escape){pinned=false;fly.IsOpen=false;}};
-        var menu=new ContextMenu();
+        win.KeyDown+=delegate(object sender,KeyEventArgs e){
+            if(e.Key!=Key.Escape)return;
+            pinned=false;fly.IsOpen=false;
+            if(view==Pet.View.Details)ShowPet(Pet.View.Native);
+        };
         MenuItem refresh=new MenuItem {Header="刷新额度"};
         MenuItem theme=new MenuItem {Header="切换深浅外观"};
         MenuItem reset=new MenuItem {Header="恢复默认位置"};
@@ -85,11 +102,141 @@ sealed class Orb
         theme.Click+=delegate{mode=Dark()?1:2;Theme();Render();Save();};
         reset.Click+=delegate{pinned=false;fly.IsOpen=false;DefaultPosition();Save();};
         quit.Click+=delegate{win.Close();};
-        menu.Items.Add(refresh);menu.Items.Add(theme);menu.Items.Add(reset);menu.Items.Add(new Separator());menu.Items.Add(quit);
-        ball.ContextMenu=menu;
-        menu.Opened+=delegate{hover.Stop();pinned=false;fly.IsOpen=false;};
+        follow.Click+=delegate{
+            pinned=false;pet=null;nextScan=0;ShowBall();Save();
+            if(follow.IsChecked)watch.Start();else watch.Stop();
+        };
+        menu.Items.Add(refresh);menu.Items.Add(follow);menu.Items.Add(theme);menu.Items.Add(reset);menu.Items.Add(new Separator());menu.Items.Add(quit);
+        ball.ContextMenu=island.ContextMenu=menu;
+        menu.Opened+=delegate{
+            hover.Stop();pinned=false;fly.IsOpen=false;
+            theme.IsEnabled=reset.IsEnabled=view==Pet.View.Ball;
+        };
+        island.MouseLeftButtonUp+=delegate{
+            if(view!=Pet.View.Details)return;
+            pinned=!pinned;
+            island.BorderBrush=pinned?Brushes.LightSkyBlue:edge;
+            if(!pinned){entered=-1;departed=-1;ShowPet(Pet.View.Native);}
+        };
+        watch.Tick+=delegate{Track();};
         update.Tick+=delegate{Refresh();};
-        win.Closed+=delegate{fly.IsOpen=false;update.Stop();hover.Stop();hide.Stop();Application.Current.Shutdown();};
+        win.Closed+=delegate{fly.IsOpen=false;watch.Stop();update.Stop();hover.Stop();hide.Stop();Application.Current.Shutdown();};
+    }
+    readonly Brush edge=new SolidColorBrush(Color.FromArgb(53,255,255,255));
+    void RenderIsland() {
+        var rows=Get<StackPanel>("Details");
+        rows.Children.Clear();
+        Limit a=data==null?null:data.First,b=data==null?null:data.Second;
+        var second=b==null?Visibility.Collapsed:Visibility.Visible;
+        Get<Border>("Divider").Visibility=Get<Grid>("LongRing").Visibility=Get<TextBlock>("LongValue").Visibility=second;
+        Meter(a,true,rows);
+        if(b!=null)Meter(b,false,rows);
+        if(a==null)rows.Children.Add(new TextBlock {Text=error??"等待 Codex 产生额度记录",Foreground=Brushes.White,FontSize=12});
+        island.ToolTip=data==null?null:(error??"本地快照  "+data.Stamp.ToString("M/d HH:mm:ss"))+" · 单击固定或收起";
+    }
+    void Meter(Limit limit,bool first,StackPanel rows) {
+        int pct=limit==null?0:limit.DisplayLeft;
+        Brush tone=new SolidColorBrush(first?Color.FromRgb(94,185,255):Color.FromRgb(104,226,183));
+        if(limit!=null && limit.Current && pct<=10)tone=Brushes.LightSalmon;
+        Shape arc=Get<Shape>(first?"ShortArc":"LongArc");
+        arc.Stroke=tone;arc.Data=Arc(pct,6.35,7.5);
+        Get<TextBlock>(first?"ShortValue":"LongValue").Text=limit==null?"—":limit.Value;
+        if(limit==null)return;
+        var line=new Grid{Margin=new Thickness(0,first?0:4,0,2)};
+        line.Children.Add(new TextBlock {Text=limit.Title,FontSize=12,Foreground=Brushes.White});
+        string note=limit.Current?limit.Reset.ToString(limit.Reset.Date==DateTime.Today?"HH:mm 重置":"M/d HH:mm 重置"):
+            limit.Estimated?Limit.EstimateNote:"等待更新";
+        line.Children.Add(new TextBlock {Text=note,Margin=new Thickness(0,0,6,0),
+            HorizontalAlignment=HorizontalAlignment.Center,FontSize=limit.Estimated?10:11,Foreground=Brushes.LightGray});
+        line.Children.Add(new TextBlock {Text=limit.Value,FontSize=12,Foreground=Brushes.White,FontWeight=FontWeights.SemiBold,HorizontalAlignment=HorizontalAlignment.Right});
+        rows.Children.Add(line);
+        var track=new Border {Height=3,CornerRadius=new CornerRadius(2),Background=new SolidColorBrush(Color.FromRgb(77,80,88))};
+        track.Child=new Border {Width=186.0*pct/100,HorizontalAlignment=HorizontalAlignment.Left,Background=tone,CornerRadius=new CornerRadius(2)};
+        rows.Children.Add(track);
+    }
+    void ShowBall() {
+        if(view==Pet.View.Ball){ball.Visibility=Visibility.Visible;return;}
+        Pet.PassThrough(handle,false);
+        view=Pet.View.Ball;lastBounds=Rect.Empty;
+        pinned=false;entered=departed=-1;
+        island.Visibility=Visibility.Collapsed;ball.Visibility=Visibility.Visible;
+        win.Width=win.Height=86;
+        win.Left=savedPosition.X;win.Top=savedPosition.Y;Clamp();
+        win.Show();
+    }
+    void ShowPet(Pet.View next) {
+        Rect bounds=next==Pet.View.Meter?pet.Bar:next==Pet.View.Details?pet.Details():Rect.Empty;
+        if(next==view && bounds==lastBounds)return;
+        if(view==Pet.View.Ball){
+            savedPosition=new Point(win.Left,win.Top);
+            hover.Stop();hide.Stop();fly.IsOpen=pinned=false;
+            ball.Visibility=Visibility.Collapsed;island.Visibility=Visibility.Visible;
+        }
+        view=next;lastBounds=bounds;
+        if(next==Pet.View.Native){win.Hide();return;}
+        bool details=next==Pet.View.Details;
+        Pet.PassThrough(handle,!details);
+        island.CornerRadius=new CornerRadius(details?14:24);
+        island.BorderBrush=pinned?Brushes.LightSkyBlue:edge;
+        Get<Viewbox>("Meters").Visibility=details?Visibility.Collapsed:Visibility.Visible;
+        Get<StackPanel>("Details").Visibility=details?Visibility.Visible:Visibility.Collapsed;
+        win.Width=bounds.Width/dpi;win.Height=bounds.Height/dpi;
+        win.Left=Math.Round(bounds.Left)/dpi;win.Top=Math.Round(bounds.Top)/dpi;
+        if(!win.IsVisible)win.Show();
+    }
+    async void Scan() {
+        scanning=true;
+        Pet found=null;
+        try {
+            found=await Task.Run(()=>Pet.Read());
+            scanFailed=false;
+        } catch(Exception e) {
+            if(!(e is System.Windows.Automation.ElementNotAvailableException || e is System.Runtime.InteropServices.COMException ||
+                e is InvalidOperationException || e is UnauthorizedAccessException || e is System.ComponentModel.Win32Exception))throw;
+            if(!scanFailed)Log(e);
+            scanFailed=true;
+        } finally {scanning=false;}
+        if(!watch.IsEnabled || !follow.IsChecked || dragging || menu.IsOpen)return;
+        if(found!=null && found.Running && pet!=null && !pet.Running)pinned=false;
+        pet=found;
+        if(found!=null)lastSeen=clock.ElapsedMilliseconds;
+        nextScan=clock.ElapsedMilliseconds+(found==null?1700:850);
+    }
+    void Track() {
+        if(!follow.IsChecked || menu.IsOpen || down)return;
+        long now=clock.ElapsedMilliseconds;
+        if(pet==null && now<nextScan && view==Pet.View.Ball && ball.IsVisible)return;
+        var pos=System.Windows.Forms.Cursor.Position;
+        var cursor=new Point(pos.X,pos.Y);
+        if(pet!=null && !dragging && (System.Windows.Forms.Control.MouseButtons & System.Windows.Forms.MouseButtons.Left)!=0) {
+            Rect zone=pet.Bar;zone.Y-=145*pet.Scale;zone.Height+=145*pet.Scale;
+            if(zone.Contains(cursor) && !lastBounds.Contains(cursor))dragging=true;
+        }
+        if(dragging) {
+            if(view!=Pet.View.Ball)ShowPet(Pet.View.Native);
+            if(System.Windows.Forms.Control.MouseButtons==System.Windows.Forms.MouseButtons.None && !scanning) {
+                dragging=false;pet=null;nextScan=0;
+            }
+            return;
+        }
+        if(!scanning && now>=nextScan)Scan();
+        if(pet==null || !Pet.Visible(pet.Handle) || now-lastSeen>3000) {
+            if(now-lastSeen>3000 || (pet==null && !scanning && view==Pet.View.Ball))ShowBall();
+            else if(view!=Pet.View.Ball)ShowPet(Pet.View.Native);
+            return;
+        }
+        if(view==Pet.View.Ball && (pinned || fly.IsOpen || ball.IsMouseOver))return;
+        // The compact island never owns mouse input. Uncover native actions on
+        // approach, before the pointer reaches them, then open beneath on dwell.
+        bool over=pet.Bar.Contains(cursor);
+        if(!over || pet.Editing)entered=-1;
+        else if(entered<0)entered=now;
+        if(over || (view==Pet.View.Details && lastBounds.Contains(cursor)))departed=-1;
+        else if(departed<0)departed=now;
+        bool expand=(entered>=0 && now-entered>=300) ||
+                    (view==Pet.View.Details && (departed<0 || now-departed<240));
+        if(pet.Editing)pinned=false;
+        ShowPet(pet.Choose(cursor,expand,pinned));
     }
     bool Dark() {
         return mode==2 || (mode==0 && Convert.ToInt32(Registry.GetValue(
@@ -115,14 +262,15 @@ sealed class Orb
         if(File.Exists(Settings)) {
             string[] a=File.ReadAllText(Settings).Split(',');
             int x,y,m;
-            if(a.Length==3 && Int32.TryParse(a[0],out x) && Int32.TryParse(a[1],out y) && Int32.TryParse(a[2],out m)){
+            if(a.Length>=3 && Int32.TryParse(a[0],out x) && Int32.TryParse(a[1],out y) && Int32.TryParse(a[2],out m)){
                 win.Left=x/dpi;win.Top=y/dpi;mode=m;
+                follow.IsChecked=a.Length==3 || a[3]!="ball";
             }
         }
         Clamp();Theme();Render();
     }
     void Save() {
-        try{File.WriteAllText(Settings,(int)(win.Left*dpi)+","+(int)(win.Top*dpi)+","+mode);}
+        try{File.WriteAllText(Settings,(int)Math.Round(win.Left*dpi)+","+(int)Math.Round(win.Top*dpi)+","+mode+(follow.IsChecked?"":",ball"));}
         catch(IOException e){Log(e);}
         catch(UnauthorizedAccessException e){Log(e);}
     }
@@ -132,15 +280,15 @@ sealed class Orb
         fly.VerticalOffset=(66-hit.ActualHeight)/2;
         Get<TextBlock>("Pin").Text=pinned?"已固定":"单击固定";
     }
-    static Geometry Arc(int pct,double r) {
+    static Geometry Arc(int pct,double r,double c=33) {
         if(pct<=0)return null;
-        Point center=new Point(33,33);
+        Point center=new Point(c,c);
         if(pct>=100)return new EllipseGeometry(center,r,r);
         double theta=2*Math.PI*pct/100;
-        var end=new Point(33+r*Math.Sin(theta),33-r*Math.Cos(theta));
+        var end=new Point(c+r*Math.Sin(theta),c-r*Math.Cos(theta));
         var geo=new StreamGeometry();
         using(var ctx=geo.Open()){
-            ctx.BeginFigure(new Point(33,33-r),false,false);
+            ctx.BeginFigure(new Point(c,c-r),false,false);
             ctx.ArcTo(end,new Size(r,r),0,pct>50,SweepDirection.Clockwise,true,false);
         }
         return geo;
@@ -148,9 +296,10 @@ sealed class Orb
     void Row(Limit entry,int index) {
         Brush tone=ColorOf(index==0?"Blue":"Sea");
         Shape arc=Get<Shape>(index==0?"Outer":"Inner");
-        int value=entry!=null && entry.Current?entry.Left:0;
+        int value=entry==null?0:entry.DisplayLeft;
         if(entry!=null && entry.Current && value<=10)tone=Dark()?Brushes.LightSalmon:Brushes.IndianRed;
         arc.Stroke=tone;arc.Data=Arc(value,index==0?25.25:20);
+        arc.StrokeDashArray=entry!=null && entry.Estimated?new DoubleCollection {2,1.5}:null;
         if(entry==null && index==1)return;
         var rows=Get<StackPanel>("Rows");
         if(entry==null){
@@ -171,6 +320,7 @@ sealed class Orb
         secondValid=data!=null && data.Second!=null && data.Second.Current;
         Get<StackPanel>("Rows").Children.Clear();
         Row(data==null?null:data.First,0);Row(data==null?null:data.Second,1);
+        RenderIsland();
         Get<TextBlock>("Number").Text=data==null?"—":data.First.Value;
         Get<TextBlock>("Pin").Text=pinned?"已固定":"单击固定";
         Get<TextBlock>("Time").Text=error!=null?"读取失败 · 保留上次记录":data==null?"本地快照":
@@ -206,9 +356,11 @@ sealed class Orb
                 RenderOptions.ProcessRenderMode=System.Windows.Interop.RenderMode.SoftwareOnly;
                 var app=new Application();
                 var orb=new Orb();
+                // Avoid flashing the old ball while locating an already open companion.
+                orb.win.SourceInitialized+=delegate {if(orb.follow.IsChecked)orb.ball.Visibility=Visibility.Hidden;};
                 var exit=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\CodexOrb.Close");
                 var close=ThreadPool.RegisterWaitForSingleObject(exit,(s,t)=>app.Dispatcher.BeginInvoke(new Action(orb.win.Close)),null,Timeout.Infinite,true);
-                orb.win.Loaded+=delegate {orb.Refresh();orb.update.Start();};
+                orb.win.Loaded+=delegate {orb.Refresh();orb.update.Start();if(orb.follow.IsChecked)orb.watch.Start();};
                 app.Run(orb.win);
                 close.Unregister(null); exit.Dispose();
             }
