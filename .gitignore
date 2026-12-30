@@ -1,0 +1,16 @@
+/dist/
+/bin/
+/obj/
+.vs/
+*.user
+*.exe
+*.dll
+*.pdb
+*.zip
+*.log
+position.txt
+*.jsonl
+.codex/
+.env
+.env.*
+auth.json
