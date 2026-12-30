@@ -2,11 +2,56 @@ using System;
 using System.IO;
 using System.Text;
 using System.Windows;
+using System.Windows.Threading;
 
 sealed partial class Orb
 {
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern int GetWindowLong(IntPtr h,int index);
+    static void Pump(int ms) {
+        var frame=new DispatcherFrame();
+        var timer=new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(ms) };
+        timer.Tick+=delegate {timer.Stop();frame.Continue=false;};
+        timer.Start();Dispatcher.PushFrame(frame);
+    }
+    void TestCapsule(bool render) {
+        var area=System.Windows.Forms.Screen.PrimaryScreen.WorkingArea;
+        var saved=new Point(win.Left,win.Top);
+        DateTime shortReset=data.First.Reset, longReset=data.Second.Reset;
+        data.First.Reset=DateTime.Now.AddHours(2);
+        data.Second.Reset=DateTime.Today.AddDays(4).AddHours(9);
+        Tests.Check(DayLabel(DateTime.Today)=="今天" && DayLabel(DateTime.Today.AddDays(1))=="明天" &&
+            DayLabel(data.Second.Reset).StartsWith("周"),"compact reset day labels");
+        foreach(bool left in new[]{false,true}){
+            mode=left?2:1;Theme();Render();
+            win.Left=left?area.Right/dpi-90:area.Left/dpi+4;
+            win.UpdateLayout();
+            Point anchor=ball.PointToScreen(new Point(33,33));
+            Open();Pump(325);
+            Tests.Check(opensLeft==left && capsule.IsVisible && Math.Abs(slide.X)<.01 &&
+                (anchor-ball.PointToScreen(new Point(33,33))).Length<=1.1,
+                "stationary ball, expand "+(left?"left":"right"));
+            var outline=shell.Data;
+            Tests.Check(outline.Bounds.Width>188 && outline.GetFlattenedPathGeometry().Figures.Count==1 &&
+                outline.FillContains(new Point(left?0:66,33)) && !slideArea.Clip.FillContains(new Point(left?145:22,43)),
+                "continuous outline and masked labels on the ball");
+            if(render)Snapshot(win,left?"capsule-left":"capsule-right");
+            Retract();Pump(70);
+            double before=slide.X;
+            if(SystemParameters.ClientAreaAnimation && Math.Abs(before)>1 && Math.Abs(before)<120)
+                Tests.Check(Math.Abs(shell.Data.Bounds.Width+Math.Abs(before)-189.1)<.5,"surface follows moving capsule");
+            Open();
+            if(SystemParameters.ClientAreaAnimation && Math.Abs(before)>.1 && Math.Abs(before)<capsule.Width)
+                Tests.Check(Math.Abs(before-slide.X)<1,"reverse slide in place");
+            Pump(330);
+            Tests.Check(expanding && capsule.IsVisible && Math.Abs(slide.X)<.01,"interrupted close stays open");
+            Retract();Pump(255);
+            Tests.Check(!slideArea.IsVisible && win.ActualWidth==86 && shell.Data is System.Windows.Media.EllipseGeometry &&
+                (anchor-ball.PointToScreen(new Point(33,33))).Length<=1.1,"restore compact window without drift");
+        }
+        data.First.Reset=shortReset;data.Second.Reset=longReset;
+        win.Left=saved.X;win.Top=saved.Y;win.UpdateLayout();Render();
+    }
     static void Snapshot(Window window,string name) {
         window.Dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(()=>{}));
         var element=(FrameworkElement)window.Content;
@@ -29,48 +74,73 @@ sealed partial class Orb
         o.pet=new Pet {Scale=o.dpi,Bar=new Rect(240*o.dpi,240*o.dpi,126*o.dpi,40*o.dpi),
             Work=new Rect(0,0,1000*o.dpi,800*o.dpi),Activity=Rect.Empty};
         o.data=sample;o.Render();
+        o.win.UpdateLayout();
+        var upper=o.Get<System.Windows.Shapes.Path>("ShortTrack").Data.Bounds;
+        var lower=o.Get<System.Windows.Shapes.Path>("LongTrack").Data.Bounds;
+        Tests.Check(upper.Bottom<33 && lower.Bottom>59 && lower.Left<7 && lower.Right>59 &&
+            Segment(true,0)==null && Segment(false,0)==null,"split ring track bounds and empty endpoints");
+        Tests.Check(o.Get<System.Windows.Controls.TextBlock>("WeeklyNumber").Text=="65%","weekly number below short value");
+        if(render)Snapshot(o.win,"glass");
+        o.mode=2;o.Theme();o.Render();o.win.UpdateLayout();
+        if(render)Snapshot(o.win,"glass-dark");
+        o.ambient.IsChecked=false;o.Theme();o.win.UpdateLayout();
+        Tests.Check(!o.Get<System.Windows.Shapes.Path>("Frost").IsVisible &&
+            o.shell.Fill==o.ColorOf("Surface"),"solid mode");
+        o.ambient.IsChecked=true;o.Theme();
+        Tests.Check(o.Get<System.Windows.Shapes.Path>("Frost").IsVisible &&
+            o.shell.Fill is System.Windows.Media.LinearGradientBrush,"ambient mode");
+        o.TestCapsule(render);
+        o.pinned=true;o.Open();o.win.UpdateLayout();
         o.ShowPet(Pet.View.Meter);o.win.UpdateLayout();
+        Tests.Check(!o.pinned && !o.ball.IsVisible && !o.slideArea.IsVisible,"companion takes precedence over pinned ball");
         Tests.Check((GetWindowLong(o.handle,-20)&0x08080020)==0x08080020 && o.win.ActualWidth==126,
             "compact WPF window is layered, click-through and non-activating");
         Tests.Check(o.Get<System.Windows.Controls.TextBlock>("LongValue").Text=="65%","render secondary percentage");
         if(render)Snapshot(o.win,"meter");
         o.ShowPet(Pet.View.Native);
         Tests.Check(!o.win.IsVisible,"hide overlay for native interaction");
-        o.ShowPet(Pet.View.Details);o.win.UpdateLayout();
-        Tests.Check(o.win.IsVisible && (GetWindowLong(o.handle,-20)&0x20)==0 && o.win.Top>=280 &&
-            o.Get<System.Windows.Controls.StackPanel>("Details").Children.Count==4,"interactive detail panel below buttons");
-        if(render)Snapshot(o.win,"details");
+        o.ShowPet(Pet.View.Meter);o.win.UpdateLayout();
+        Tests.Check(o.win.FindName("Details")==null && o.island.IsVisible && !o.island.IsHitTestVisible,"companion only exposes the passive meter");
         DateTime reset=sample.First.Reset;
         sample.First.Reset=DateTime.Now.AddSeconds(-1);
         o.Render();o.win.UpdateLayout();
-        var lines=o.Get<System.Windows.Controls.StackPanel>("Details");
-        var text=(System.Windows.Controls.TextBlock)((System.Windows.Controls.Grid)lines.Children[0]).Children[1];
-        Tests.Check(text.Text==Limit.EstimateNote && o.Get<System.Windows.Controls.TextBlock>("Number").Text=="≈100%" &&
+        Tests.Check(o.capsule.ToolTip.ToString().Contains(Limit.EstimateNote),"capsule distinguishes estimated quota");
+        Tests.Check(o.Get<System.Windows.Controls.TextBlock>("ShortValue").Text=="≈100%" && o.Get<System.Windows.Controls.TextBlock>("Number").Text=="≈100%" &&
             o.Get<System.Windows.Controls.TextBlock>("LongValue").Text=="65%", "5h estimate in both views, weekly value unchanged");
-        if(render)Snapshot(o.win,"estimated-details");
         sample.Second.Reset=sample.First.Reset;
         o.Render();o.ShowPet(Pet.View.Meter);o.win.UpdateLayout();
         Tests.Check(o.Get<System.Windows.Controls.TextBlock>("ShortValue").Text=="≈100%" &&
             o.Get<System.Windows.Controls.TextBlock>("LongValue").Text=="≈100%" &&
-            o.Get<System.Windows.Shapes.Path>("Inner").StrokeDashArray.Count>0,"both estimates and dashed weekly ring");
+            o.Get<System.Windows.Shapes.Path>("LongSegment").StrokeDashArray.Count>0,"both estimates and dashed weekly segment");
         if(render)Snapshot(o.win,"estimated-meter");
         o.ShowBall();o.win.UpdateLayout();
         if(render)Snapshot(o.win,"estimated-ball");
         sample.First.Reset=sample.Second.Reset=reset;
         o.Render();
         Tests.Check(o.Get<System.Windows.Controls.TextBlock>("Number").Text=="76%" &&
-            o.Get<System.Windows.Shapes.Path>("Inner").StrokeDashArray==null,"clear estimate styling on sync");
+            o.Get<System.Windows.Shapes.Path>("LongSegment").StrokeDashArray==null,"clear estimate styling on sync");
+        o.data=new Usage {First=sample.Second};o.Render();
+        Tests.Check(o.Get<System.Windows.Controls.TextBlock>("Number").Text=="—" &&
+            o.Get<System.Windows.Controls.TextBlock>("WeeklyNumber").Text=="65%","weekly-only snapshot stays on bottom");
         o.data=null;o.Render();
         Tests.Check(o.Get<System.Windows.Controls.TextBlock>("ShortValue").Text=="—","missing data");
         o.ShowBall();o.win.UpdateLayout();
         Tests.Check(o.ball.IsVisible && o.win.ActualWidth==86 && (new Point(o.win.Left,o.win.Top)-saved).Length<1,"restore standalone window");
+        // Stand in for a visible companion without interacting with the user's desktop.
+        o.pet.Handle=o.handle;o.pet.Running=true;
+        o.follow.IsChecked=true;o.pinned=true;
+        o.lastSeen=o.clock.ElapsedMilliseconds;o.nextScan=long.MaxValue;
+        o.Track();
+        Tests.Check(o.view==Pet.View.Native && !o.pinned && !o.ball.IsVisible,"auto-switch from pinned ball to busy companion");
+        o.pet=null;o.lastSeen=-3000;o.Track();o.win.UpdateLayout();
+        Tests.Check(o.view==Pet.View.Ball && o.ball.IsVisible && (new Point(o.win.Left,o.win.Top)-saved).Length<1,"auto-restore after companion closes");
         o.win.Close();
     }
 }
 static class Tests
 {
     public static void Check(bool result, string label) {
-        if (!result) throw new Exception(label);
+        if (!result) {Console.Error.WriteLine("FAIL  "+label);throw new Exception(label);}
         Console.WriteLine("PASS  " + label);
     }
 
@@ -80,7 +150,7 @@ static class Tests
             for(int i=0;i<5;i++){
                 var timer=System.Diagnostics.Stopwatch.StartNew();
                 var p=Pet.Read();
-                Console.WriteLine(p==null?"No companion":String.Format("bar={0} work={1} activity={2} busy={3} editing={4} details={5}",p.Bar,p.Work,p.Activity,p.Running,p.Editing,p.Details()));
+                Console.WriteLine(p==null?"No companion":String.Format("bar={0} work={1} activity={2} busy={3} editing={4}",p.Bar,p.Work,p.Activity,p.Running,p.Editing));
                 Console.WriteLine("Read {0}ms",timer.ElapsedMilliseconds);
                 System.Threading.Thread.Sleep(500);
             }
@@ -122,20 +192,23 @@ static class Tests
             Check(OrbLink.DesktopPath(Path.Combine(app, "ChatGPT.exe")) &&
                   OrbLink.DesktopPath(Path.Combine(app, "Codex.exe")), "desktop application");
             Check(!OrbLink.DesktopPath(Path.Combine(dir, "codex.exe")), "exclude CLI");
+            var avatar=new Rect(640,120,170,185);
+            Rect expandedBar=Pet.Anchor(avatar,new Rect(477,311,496,60),1.5);
+            Check(Pet.Anchor(avatar,Rect.Empty,1.5)==expandedBar,"stay under avatar when native controls collapse");
             var pet=new Pet {Scale=1.5,Work=new Rect(0,0,2560,1528),Bar=new Rect(2267,1372,189,61),Activity=Rect.Empty};
             Point far=new Point(100,100),near=new Point(2260,1380);
-            Check(pet.Choose(far,false,false)==Pet.View.Meter,"idle quota island");
-            Check(pet.Choose(near,false,false)==Pet.View.Native,"uncover native buttons before entry");
-            Check(pet.Choose(near,true,false)==Pet.View.Details && pet.Details().Top>pet.Bar.Bottom,"hover below the native controls");
+            Check(pet.Choose(far)==Pet.View.Meter,"idle quota island");
+            Check(pet.Choose(near)==Pet.View.Native,"uncover native buttons before entry");
+            Check(pet.Choose(new Point(2360,1400))==Pet.View.Native,"hover leaves native controls visible");
             pet.Running=true;
-            Check(pet.Choose(far,false,false)==Pet.View.Native,"yield during activity");
+            Check(pet.Choose(far)==Pet.View.Native,"yield during activity");
             pet.Editing=true;
-            Check(pet.Choose(near,true,true)==Pet.View.Native,"native input takes precedence over pin");
+            Check(pet.Choose(near)==Pet.View.Native,"yield to native input");
             pet.Editing=pet.Running=false;
             pet.Bar=new Rect(2369,1466,189,61);
-            Check(pet.Work.Contains(pet.Details()) && pet.Details().Right<pet.Bar.Left,"avoid bottom right screen edge");
-            pet.Activity=pet.Details();
-            Check(pet.Details().IsEmpty && pet.Choose(near,true,false)!=Pet.View.Details,"do not obscure activity");
+            Check(pet.Choose(far)==Pet.View.Meter,"show compact island inside work area");
+            pet.Activity=pet.Bar;
+            Check(pet.Choose(far)==Pet.View.Native,"do not obscure activity");
             Orb.TestViews(Usage.Parse(recent),args.Length>0 && args[0]=="--render");
             return 0;
         } finally {

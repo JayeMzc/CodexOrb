@@ -88,44 +88,37 @@ sealed class Pet
                 if(status=="正在运行" || status=="运行中" || status=="Running" || status=="Working")pet.Running=true;
             }
         }
-        if(avatar.IsEmpty || controls.IsEmpty)return null;
+        if(avatar.IsEmpty || avatar.Width<=0 || avatar.Height<=0)return null;
         foreach(AutomationElement node in nodes) {
             var info=node.Cached;
             Rect r=info.BoundingRectangle;
-            if(info.ControlType==ControlType.Button && !r.IsEmpty && controls.Contains(r)) {
+            if(!controls.IsEmpty && info.ControlType==ControlType.Button && !r.IsEmpty && controls.Contains(r)) {
                 buttons.Union(r);count++;
             }
         }
         // The accessibility group spans the invisible expanded composer. The three
         // small button centres, not the full group width, identify the resting pill.
         double s=pet.Scale, x=avatar.Left+avatar.Width/2;
-        if(count!=3 || controls.Height/s<35 || controls.Height/s>45 ||
+        if(!controls.IsEmpty && (count!=3 || controls.Height/s<35 || controls.Height/s>45 ||
            buttons.Width/s<90 || buttons.Width/s>106 || buttons.Height/s>25 ||
-           Math.Abs(buttons.Left+buttons.Width/2-x)>4*s || Math.Abs(controls.Top-avatar.Bottom)>10*s)
+           Math.Abs(buttons.Left+buttons.Width/2-x)>4*s || Math.Abs(controls.Top-avatar.Bottom)>10*s))
             pet.Editing=true;
-        pet.Bar=new Rect(x-63*s,controls.Top,126*s,controls.Height);
-        var work=Screen.FromPoint(new System.Drawing.Point((int)x,(int)controls.Top)).WorkingArea;
+        pet.Bar=Anchor(avatar,controls,s);
+        var work=Screen.FromPoint(new System.Drawing.Point((int)x,(int)pet.Bar.Top)).WorkingArea;
         pet.Work=new Rect(work.X,work.Y,work.Width,work.Height);
         return pet;
     }
-    public Rect Details() {
-        double w=214*Scale,h=58*Scale,gap=2*Scale;
-        if(Work.Width<w || Work.Height<h)return Rect.Empty;
-        double x=Math.Max(Work.Left,Math.Min(Work.Right-w,Bar.Left+(Bar.Width-w)/2));
-        double y=Math.Max(Work.Top,Math.Min(Work.Bottom-h,Bar.Top));
-        foreach(Rect r in new[]{new Rect(x,Bar.Bottom+gap,w,h),
-                new Rect(Bar.Left-gap-w,y,w,h),new Rect(Bar.Right+gap,y,w,h)}) {
-            if(Work.Contains(r) && !Activity.IntersectsWith(r))return r;
-        }
-        return Rect.Empty;
+    // Idle companions can collapse the entire control group while the avatar stays visible.
+    public static Rect Anchor(Rect avatar,Rect controls,double scale) {
+        double top=controls.IsEmpty?avatar.Bottom+4*scale:controls.Top;
+        double height=controls.IsEmpty?40*scale:controls.Height;
+        return new Rect(avatar.Left+avatar.Width/2-63*scale,top,126*scale,height);
     }
-
-    public enum View { Ball, Native, Meter, Details }
-    public View Choose(Point cursor,bool expanded,bool pinned) {
+    public enum View { Ball, Native, Meter }
+    public View Choose(Point cursor) {
         if(Editing || !Work.Contains(Bar) || Activity.IntersectsWith(Bar))return View.Native;
         Rect near=Bar;
         near.Inflate(15*Scale,12*Scale);
-        if((pinned || expanded) && !Details().IsEmpty)return View.Details;
         return Running || near.Contains(cursor) ? View.Native : View.Meter;
     }
 }

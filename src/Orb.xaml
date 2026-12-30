@@ -17,9 +17,8 @@
   </Window.Resources>
   <Grid>
     <Border x:Name="Island" Visibility="Collapsed" Background="#242529" BorderBrush="#35FFFFFF"
-        BorderThickness="0.7" CornerRadius="24" Cursor="Hand" AutomationProperties.Name="伙伴额度">
-      <Grid>
-        <Viewbox x:Name="Meters" MaxWidth="108" StretchDirection="DownOnly" HorizontalAlignment="Center" VerticalAlignment="Center">
+        BorderThickness="0.7" CornerRadius="24" IsHitTestVisible="False" AutomationProperties.Name="伙伴额度">
+        <Viewbox MaxWidth="108" StretchDirection="DownOnly" HorizontalAlignment="Center" VerticalAlignment="Center">
           <StackPanel Orientation="Horizontal">
             <Grid Width="15" Height="15">
               <Ellipse Stroke="#50535C" StrokeThickness="2.2"/>
@@ -34,44 +33,43 @@
             <TextBlock x:Name="LongValue" Foreground="#FAFAFC" FontWeight="SemiBold" FontSize="12" Margin="5,0,0,0"/>
           </StackPanel>
         </Viewbox>
-        <StackPanel x:Name="Details" VerticalAlignment="Center" Margin="13,0" Visibility="Collapsed"/>
-      </Grid>
     </Border>
-    <Grid x:Name="Ball" Width="66" Height="66" Cursor="Hand" AutomationProperties.Name="Codex 剩余额度">
-      <Ellipse Fill="{DynamicResource Surface}" Stroke="{DynamicResource Line}" StrokeThickness="0.8">
-        <Ellipse.Effect><DropShadowEffect BlurRadius="10" ShadowDepth="2" Color="#121A2B" Opacity="0.24"/></Ellipse.Effect>
-      </Ellipse>
-      <Ellipse Width="54" Height="54" Stroke="{DynamicResource Track}" StrokeThickness="3.5"/>
-      <Ellipse Width="43" Height="43" Stroke="{DynamicResource Track}" StrokeThickness="3"/>
-      <Canvas Width="66" Height="66">
-        <Path x:Name="Outer" StrokeThickness="3.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-        <Path x:Name="Inner" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-      </Canvas>
-      <Viewbox MaxWidth="33" StretchDirection="DownOnly" HorizontalAlignment="Center" VerticalAlignment="Center">
-        <TextBlock x:Name="Number" FontSize="14" FontWeight="SemiBold" Text="—" TextOptions.TextFormattingMode="Ideal"/>
-      </Viewbox>
-    </Grid>
-    <Popup x:Name="Flyout" Placement="Left" PlacementTarget="{Binding ElementName=Ball}" StaysOpen="True" AllowsTransparency="True" PopupAnimation="Fade">
-      <Grid x:Name="HitArea" Background="Transparent">
-        <Border x:Name="Card" Width="298" Margin="14" Padding="18,15,18,14" CornerRadius="17" BorderThickness="1" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}">
-          <Border.Effect><DropShadowEffect BlurRadius="16" ShadowDepth="3" Color="#091323" Opacity=".14"/></Border.Effect>
-          <StackPanel>
-            <Grid>
-              <TextBlock Text="Codex 剩余额度" FontWeight="SemiBold" FontSize="16"/>
-              <Border x:Name="Refresh" Cursor="Hand" Background="Transparent" HorizontalAlignment="Right" Padding="5" ToolTip="重新读取本地额度">
-                <Path Width="14" Height="14" Stretch="Uniform" Stroke="{DynamicResource Soft}" StrokeThickness="1.5" StrokeLineJoin="Round" StrokeEndLineCap="Round" Data="M 15.3,6.1 A 7,7 0 1 0 15.6,11.2 M 15.5,1.7 L 15.5,6.4 L 10.9,6.4"/>
-              </Border>
-            </Grid>
-            <StackPanel x:Name="Rows"/>
-            <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Margin="0,15,0,0" Padding="0,11,0,0">
-              <Grid>
-                <TextBlock x:Name="Time" FontSize="12" Foreground="{DynamicResource Soft}"/>
-                <TextBlock x:Name="Pin" FontSize="12" Foreground="{DynamicResource Soft}" HorizontalAlignment="Right"/>
-              </Grid>
-            </Border>
-          </StackPanel>
-        </Border>
+    <Grid x:Name="SlideArea" Width="167" Height="86" Panel.ZIndex="1" ClipToBounds="True" Visibility="Collapsed">
+      <Grid x:Name="Capsule" Width="157" Height="52" AutomationProperties.Name="额度重置时间" ToolTipService.InitialShowDelay="1200">
+        <Border CornerRadius="26" Background="Transparent"/>
+        <StackPanel x:Name="Rows" Width="102" VerticalAlignment="Center"/>
       </Grid>
-    </Popup>
+    </Grid>
+    <Grid x:Name="Ball" Width="66" Height="66" Cursor="Hand" AutomationProperties.Name="Codex 剩余额度">
+      <Canvas IsHitTestVisible="False">
+        <Path x:Name="Shell" Stretch="None" Fill="{DynamicResource Surface}" Stroke="{DynamicResource Line}" StrokeThickness="0.85">
+          <Path.Effect><DropShadowEffect BlurRadius="10" ShadowDepth="2" Color="#121A2B" Opacity="0.24"/></Path.Effect>
+        </Path>
+        <Path x:Name="Frost" Stretch="None" Data="{Binding Data, ElementName=Shell}" Opacity=".055"/>
+      </Canvas>
+      <Ellipse Fill="Transparent"/>
+      <Canvas Width="66" Height="66">
+        <Canvas.Resources>
+          <Style TargetType="Path">
+            <Setter Property="StrokeThickness" Value="4"/>
+            <Setter Property="StrokeStartLineCap" Value="Round"/>
+            <Setter Property="StrokeEndLineCap" Value="Round"/>
+          </Style>
+        </Canvas.Resources>
+        <Path x:Name="ShortTrack"/>
+        <Path x:Name="LongTrack"/>
+        <Path x:Name="ShortSegment"/>
+        <Path x:Name="LongSegment"/>
+      </Canvas>
+      <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+        <Viewbox MaxWidth="38" Height="17" StretchDirection="DownOnly" HorizontalAlignment="Center">
+          <TextBlock x:Name="Number" FontSize="13" FontWeight="SemiBold" Text="—" TextOptions.TextFormattingMode="Ideal"/>
+        </Viewbox>
+        <Border Width="22" Height="1" Background="{DynamicResource Ink}" Opacity=".16" HorizontalAlignment="Center" Margin="0,1"/>
+        <Viewbox MaxWidth="38" Height="17" StretchDirection="DownOnly" HorizontalAlignment="Center">
+          <TextBlock x:Name="WeeklyNumber" FontSize="13" FontWeight="SemiBold" Text="—" TextOptions.TextFormattingMode="Ideal"/>
+        </Viewbox>
+      </StackPanel>
+    </Grid>
   </Grid>
 </Window>
